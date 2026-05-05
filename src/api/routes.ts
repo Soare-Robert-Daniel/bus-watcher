@@ -1,5 +1,6 @@
 import { Effect, Runtime } from "effect";
 import type { EnrichedBusResponse } from "../lib/types.ts";
+import { openApiSpec } from "./openapi.ts";
 import { MotionService } from "../services/MotionService.ts";
 import { RateLimitService } from "../services/RateLimitService.ts";
 
@@ -12,7 +13,7 @@ const ROUTE_NUMBER_TO_ID: Record<string, string> = {
 function getRemoteIp(request: Request): string {
 	const forwarded = request.headers.get("x-forwarded-for");
 	if (forwarded) {
-		return forwarded.split(",")[0]!.trim();
+		return forwarded.split(",")[0]?.trim() ?? "";
 	}
 	return "unknown";
 }
@@ -26,14 +27,19 @@ export function createHandler(
 		const url = new URL(request.url);
 
 		// Health check
-		if (url.pathname === "/api/health") {
+		if (url.pathname === "/api/v1/health") {
 			return Promise.resolve(Response.json({ status: "ok" }));
 		}
 
-		// Bus data endpoint: GET /api/bus/:routeNumber
-		const busMatch = url.pathname.match(/^\/api\/bus\/(\d+)$/);
+		// OpenAPI schema
+		if (url.pathname === "/api/v1/schema") {
+			return Promise.resolve(Response.json(openApiSpec));
+		}
+
+		// Bus data endpoint: GET /api/v1/bus/:routeNumber
+		const busMatch = url.pathname.match(/^\/api\/v1\/bus\/(\d+)$/);
 		if (busMatch) {
-			const routeNumber = busMatch[1]!;
+			const routeNumber = busMatch[1];
 			const routeId = ROUTE_NUMBER_TO_ID[routeNumber];
 			if (!routeId) {
 				return Promise.resolve(

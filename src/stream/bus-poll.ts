@@ -1,4 +1,4 @@
-import { Config, Effect, Schedule, Stream } from "effect";
+import { Effect, Schedule, Stream } from "effect";
 import { MotionService } from "../services/MotionService.ts";
 import { UpstreamService } from "../services/UpstreamService.ts";
 

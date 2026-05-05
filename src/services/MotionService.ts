@@ -1,5 +1,5 @@
 import * as turf from "@turf/turf";
-import { gte, sql } from "drizzle-orm";
+import { gte } from "drizzle-orm";
 import { Config, Context, Effect, Layer, SynchronizedRef } from "effect";
 import { DatabaseService } from "../db/client.ts";
 import { busPings } from "../db/schema.ts";
@@ -42,8 +42,8 @@ function computeAvgSpeedKmH(history: SpeedHistoryEntry[]): {
 	speedProgress: number;
 } {
 	if (history.length < 2) return { avgSpeedKmH: null, speedProgress: 0 };
-	const oldest = history[0]!;
-	const newest = history[history.length - 1]!;
+	const oldest = history[0];
+	const newest = history[history.length - 1];
 	const dtMs = newest.timestamp - oldest.timestamp;
 	const speedProgress = Math.min(1, dtMs / MIN_SPEED_DATA_MS);
 	if (dtMs < MIN_SPEED_DATA_MS) {
@@ -103,7 +103,7 @@ export const MotionLive = Layer.effect(
 			const newMap = new Map<string, BusMotionState>();
 			for (const [entityId, pings] of grouped) {
 				if (pings.length === 0) continue;
-				const last = pings[pings.length - 1]!;
+				const last = pings[pings.length - 1];
 
 				const history: SpeedHistoryEntry[] = [];
 				for (const p of pings) {
@@ -285,15 +285,6 @@ export const MotionLive = Layer.effect(
 			// mirror via Ref at update time. Simpler: read at call site.
 			return Effect.runSync(SynchronizedRef.get(fetchedAtRef));
 		};
-
-		// Prune old DB pings periodically (older than 1 day)
-		const pruneOld = Effect.tryPromise({
-			try: () =>
-				db.run(
-					sql`DELETE FROM bus_pings WHERE created_at < ${new Date(Date.now() - 86_400_000)}`,
-				),
-			catch: (e) => new Error(`Prune failed: ${e}`),
-		}).pipe(Effect.catchAll(() => Effect.void));
 
 		return { updateAll, getByRoute, recoverFromDb, fetchedAt };
 	}),

@@ -46,8 +46,8 @@ function normalizeRouteDirection(rawCoords: number[][]): {
 	if (rawCoords.length < 2) {
 		return { canonicalCoords: rawCoords, totalLengthKm: 0 };
 	}
-	const first = rawCoords[0]!;
-	const last = rawCoords[rawCoords.length - 1]!;
+	const first = rawCoords[0];
+	const last = rawCoords[rawCoords.length - 1];
 	// Reverse if first point's longitude > last point's longitude (south-to-north canonical)
 	const shouldReverse = (first[1] ?? 0) > (last[1] ?? 0);
 	const canonical = shouldReverse ? [...rawCoords].reverse() : rawCoords;
@@ -58,8 +58,8 @@ function normalizeRouteDirection(rawCoords: number[][]): {
 
 function tangentAt(coords: number[][], index: number): [number, number] {
 	const i = Math.max(0, Math.min(coords.length - 2, index));
-	const a = coords[i]!;
-	const b = coords[i + 1]!;
+	const a = coords[i];
+	const b = coords[i + 1];
 	const dx = (b[0] ?? 0) - (a[0] ?? 0);
 	const dy = (b[1] ?? 0) - (a[1] ?? 0);
 	const mag = Math.sqrt(dx * dx + dy * dy);
