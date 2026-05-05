@@ -100,7 +100,10 @@ export const openApiSpec = {
 						description: "OpenAPI specification",
 						content: {
 							"application/json": {
-								schema: { type: "object", description: "OpenAPI 3.0.3 specification" },
+								schema: {
+									type: "object",
+									description: "OpenAPI 3.0.3 specification",
+								},
 							},
 						},
 					},
@@ -120,7 +123,10 @@ export const openApiSpec = {
 			EnrichedBusPosition: {
 				type: "object",
 				properties: {
-					id: { type: "string", description: "Unique vehicle identifier from upstream" },
+					id: {
+						type: "string",
+						description: "Unique vehicle identifier from upstream",
+					},
 					label: { type: "string", description: "Vehicle label" },
 					licensePlate: { type: "string", description: "License plate number" },
 					latitude: { type: "number", description: "Current latitude" },
@@ -164,7 +170,8 @@ export const openApiSpec = {
 						type: "number",
 						minimum: 0,
 						maximum: 1,
-						description: "Confidence score for speed estimate (1 = enough data)",
+						description:
+							"Confidence score for speed estimate (1 = enough data)",
 					},
 					etaMinutes: {
 						type: "number",

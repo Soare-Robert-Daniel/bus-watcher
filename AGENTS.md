@@ -22,6 +22,9 @@
 | Format | `bun run format` |
 | Lint + fix | `bun run lint:safe` |
 | Full check (lint + format) | `bun run check` |
+| Run tests | `bun run test` |
+| Run tests with coverage | `bun run test:coverage` |
+| Run tests in watch mode | `bun run test:watch` |
 | DB migrations | `bunx drizzle-kit generate` / `bunx drizzle-kit migrate` |
 
 ## Architecture
@@ -46,7 +49,62 @@ src/
     RateLimitService  ← Per-IP rate limiting (configurable window/count)
   stream/
     bus-poll.ts       ← Effect Stream that polls upstream on a 15s schedule
+  __tests__/
+    time.test.ts      ← Pure function tests for toOffsetISO
+    schemas.test.ts   ← Effect Schema decode/reject tests
+    rate-limit.test.ts ← RateLimitService behavior tests
+    geo.test.ts       ← GeoService tests with mocked fetch
+    motion.test.ts    ← MotionService tests with mocked deps
+    routes.test.ts    ← HTTP handler tests with mocked service layers
+    db-integration.test.ts ← Real in-memory SQLite integration tests
 ```
+
+## Testing
+
+Tests use Bun's built-in test runner (`bun:test`) with `describe`/`it` blocks.
+
+### Test Strategy
+
+- **Unit tests**: Test service behavior through public APIs using `Layer.succeed` to mock dependencies (GeoService, DatabaseService, fetch)
+- **Integration tests**: Use real in-memory SQLite (`file::memory:`) via `DatabaseLive` to test actual DB operations (schema, inserts, custom types)
+- **No source modifications for testability** — internal functions are tested through their enclosing service's public interface
+
+### Effect-TS Testing Patterns
+
+Override `Config` per-test using `ConfigProvider.fromMap` (never mutate `process.env`):
+```ts
+const provider = ConfigProvider.fromMap(
+  new Map([["RATE_LIMIT_MAX", "3"], ["RATE_LIMIT_WINDOW_MS", "1000"]]),
+);
+const result = await Effect.runPromise(
+  someEffect.pipe(Effect.provide(SomeLive), Effect.withConfigProvider(provider)),
+);
+```
+
+Mock services with `Layer.succeed`:
+```ts
+const MockGeoService = Layer.succeed(GeoService, GeoService.of({
+  getRoute: () => undefined,
+  snap: () => ({ projectedKm: 1.5, index: 0, tangent: [1, 0] as [number, number] }),
+}));
+```
+
+Build a runtime from layers for HTTP handler tests:
+```ts
+const runtime = await Effect.runPromise(
+  Effect.gen(function* () {
+    return yield* Effect.runtime<ServiceA | ServiceB>();
+  }).pipe(Effect.provide(Layer.merge(MockA, BLive)), Effect.withConfigProvider(provider)),
+);
+const handler = createHandler(runtime);
+```
+
+### TDD Conventions
+
+- **Arrange-Act-Assert** structure in every test
+- **Descriptive naming**: `it("should X when Y")`
+- **One behavior per test** — avoid testing multiple unrelated behaviors in a single `it` block
+- **Test behavior, not implementation** — do not export internal functions just for testing
 
 ## Effect-TS Patterns
 
@@ -168,3 +226,6 @@ Environment-based configuration uses `Config.string("ENV_VAR").pipe(Config.withD
 8. **Use `Config`** for all configurable values — never hardcode what could be environment-dependent
 9. **Run Biome check before committing** — `bun run check` to auto-fix lint and formatting issues
 10. **Test geospatial logic carefully** — coordinate order in Turf is `[longitude, latitude]`, not `[lat, lng]`
+11. **Run tests before committing** — `bun run test` to verify no regressions
+12. **Mock services via `Layer.succeed`** — never export internal functions just for testing; test through public service APIs
+13. **Override Config per-test with `ConfigProvider.fromMap`** — never mutate `process.env` in tests

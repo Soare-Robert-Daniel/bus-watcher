@@ -21,6 +21,9 @@
 		"lint": "biome lint",
 		"format": "biome format --write",
 		"lint:safe": "biome lint --write",
-		"check": "biome check --write"
+		"check": "biome check --write",
+		"test": "bun test",
+		"test:coverage": "bun test --coverage",
+		"test:watch": "bun test --watch"
 	}
 }

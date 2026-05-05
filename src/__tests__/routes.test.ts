@@ -1,0 +1,96 @@
+import { describe, expect, it } from "bun:test";
+import { ConfigProvider, Effect, Layer } from "effect";
+import { createHandler } from "../api/routes.ts";
+import type { EnrichedBusPosition } from "../lib/types.ts";
+import { MotionService } from "../services/MotionService.ts";
+import {
+	RateLimitLive,
+	type RateLimitService,
+} from "../services/RateLimitService.ts";
+
+const MockMotionService = Layer.succeed(
+	MotionService,
+	MotionService.of({
+		updateAll: () => Effect.void,
+		getByRoute: (routeId: string) =>
+			Effect.succeed([
+				{
+					id: "V123",
+					latitude: 46.77,
+					longitude: 23.59,
+					timestamp: "2024-05-06T14:30:00.000+03:00",
+					routeId,
+					directionId: 0,
+					directionComputed: false,
+					projectedKm: 5.0,
+					remainingDistanceKm: 15.0,
+					avgSpeedKmH: 30.0,
+					speedProgress: 1,
+					etaMinutes: 30,
+				} satisfies EnrichedBusPosition,
+			]),
+		recoverFromDb: Effect.void,
+		fetchedAt: () => "2024-05-06T14:30:00.000+03:00",
+	}),
+);
+
+const configProvider = ConfigProvider.fromMap(
+	new Map([
+		["RATE_LIMIT_MAX", "100"],
+		["RATE_LIMIT_WINDOW_MS", "60000"],
+	]),
+);
+
+const fullLayer = Layer.merge(MockMotionService, RateLimitLive);
+
+const testRuntime = await Effect.runPromise(
+	Effect.gen(function* () {
+		return yield* Effect.runtime<MotionService | RateLimitService>();
+	}).pipe(Effect.provide(fullLayer), Effect.withConfigProvider(configProvider)),
+);
+
+const handler = createHandler(testRuntime);
+
+describe("createHandler", () => {
+	it("should return 200 for /api/v1/health", async () => {
+		const req = new Request("http://localhost/api/v1/health");
+		const res = await handler(req);
+		expect(res.status).toBe(200);
+		const body = await res.json();
+		expect(body.status).toBe("ok");
+	});
+
+	it("should return OpenAPI spec for /api/v1/schema", async () => {
+		const req = new Request("http://localhost/api/v1/schema");
+		const res = await handler(req);
+		expect(res.status).toBe(200);
+		const body = await res.json();
+		expect(body.openapi).toBe("3.0.3");
+	});
+
+	it("should return 400 for unknown route number", async () => {
+		const req = new Request("http://localhost/api/v1/bus/999");
+		const res = await handler(req);
+		expect(res.status).toBe(400);
+		const body = await res.json();
+		expect(body.error).toContain("Unknown route");
+	});
+
+	it("should return 404 for unmatched paths", async () => {
+		const req = new Request("http://localhost/api/v1/missing");
+		const res = await handler(req);
+		expect(res.status).toBe(404);
+		const body = await res.json();
+		expect(body.error).toBe("Not found");
+	});
+
+	it("should return bus data for valid route", async () => {
+		const req = new Request("http://localhost/api/v1/bus/418");
+		const res = await handler(req);
+		expect(res.status).toBe(200);
+		const body = await res.json();
+		expect(body.buses).toHaveLength(1);
+		expect(body.buses[0].id).toBe("V123");
+		expect(body.fetchedAt).toBeDefined();
+	});
+});
