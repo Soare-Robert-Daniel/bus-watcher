@@ -1,0 +1,93 @@
+import { Effect, Runtime } from "effect";
+import type { EnrichedBusResponse } from "../lib/types.ts";
+import { MotionService } from "../services/MotionService.ts";
+import { RateLimitService } from "../services/RateLimitService.ts";
+
+const ROUTE_NUMBER_TO_ID: Record<string, string> = {
+	"418": "PV1_418",
+	"420": "PV1_420",
+	"438": "PV1_438",
+};
+
+function getRemoteIp(request: Request): string {
+	const forwarded = request.headers.get("x-forwarded-for");
+	if (forwarded) {
+		return forwarded.split(",")[0]!.trim();
+	}
+	return "unknown";
+}
+
+export function createHandler(
+	runtime: Runtime.Runtime<MotionService | RateLimitService>,
+): (request: Request) => Promise<Response> {
+	const runPromise = Runtime.runPromise(runtime);
+
+	return (request: Request) => {
+		const url = new URL(request.url);
+
+		// Health check
+		if (url.pathname === "/api/health") {
+			return Promise.resolve(Response.json({ status: "ok" }));
+		}
+
+		// Bus data endpoint: GET /api/bus/:routeNumber
+		const busMatch = url.pathname.match(/^\/api\/bus\/(\d+)$/);
+		if (busMatch) {
+			const routeNumber = busMatch[1]!;
+			const routeId = ROUTE_NUMBER_TO_ID[routeNumber];
+			if (!routeId) {
+				return Promise.resolve(
+					Response.json(
+						{
+							error: `Unknown route: ${routeNumber}. Supported: 418, 420, 438`,
+						},
+						{ status: 400 },
+					),
+				);
+			}
+
+			const ip = getRemoteIp(request);
+
+			return runPromise(
+				Effect.gen(function* () {
+					const rateLimit = yield* RateLimitService;
+					const allowed = yield* rateLimit.check(ip);
+					if (!allowed) {
+						return new Response(
+							JSON.stringify({ error: "Too many requests" }),
+							{
+								status: 429,
+								headers: {
+									"Content-Type": "application/json",
+									"Retry-After": "60",
+								},
+							},
+						);
+					}
+
+					const motion = yield* MotionService;
+					const buses = yield* motion.getByRoute(routeId);
+					const fetchedAt = motion.fetchedAt();
+
+					const body: EnrichedBusResponse = { buses, fetchedAt };
+					return new Response(JSON.stringify(body), {
+						headers: {
+							"Content-Type": "application/json",
+							"Cache-Control": "no-cache",
+						},
+					});
+				}),
+			).catch(
+				() =>
+					new Response(JSON.stringify({ error: "Internal server error" }), {
+						status: 500,
+						headers: { "Content-Type": "application/json" },
+					}),
+			);
+		}
+
+		return Promise.resolve(
+			Response.json({ error: "Not found" }, { status: 404 }),
+		);
+	};
+}
