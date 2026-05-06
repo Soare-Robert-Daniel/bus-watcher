@@ -1,5 +1,6 @@
 import { Effect, Runtime } from "effect";
 import type { EnrichedBusResponse } from "../lib/types.ts";
+import { GeoService } from "../services/GeoService.ts";
 import { MotionService } from "../services/MotionService.ts";
 import { RateLimitService } from "../services/RateLimitService.ts";
 import { openApiSpec } from "./openapi.ts";
@@ -19,7 +20,7 @@ function getRemoteIp(request: Request): string {
 }
 
 export function createHandler(
-	runtime: Runtime.Runtime<MotionService | RateLimitService>,
+	runtime: Runtime.Runtime<MotionService | RateLimitService | GeoService>,
 ): (request: Request) => Promise<Response> {
 	const runPromise = Runtime.runPromise(runtime);
 
@@ -34,6 +35,28 @@ export function createHandler(
 		// OpenAPI schema
 		if (url.pathname === "/api/v1/schema") {
 			return Promise.resolve(Response.json(openApiSpec));
+		}
+
+		// GeoJSON routes: GET /api/v1/routes/geojson
+		if (url.pathname === "/api/v1/routes/geojson") {
+			return runPromise(
+				Effect.gen(function* () {
+					const geo = yield* GeoService;
+					const collection = yield* geo.getGeoJson();
+					return new Response(JSON.stringify(collection), {
+						headers: {
+							"Content-Type": "application/json",
+							"Cache-Control": "public, max-age=86400",
+						},
+					});
+				}),
+			).catch(
+				() =>
+					new Response(JSON.stringify({ error: "GeoJSON data unavailable" }), {
+						status: 503,
+						headers: { "Content-Type": "application/json" },
+					}),
+			);
 		}
 
 		// Bus data endpoint: GET /api/v1/bus/:routeNumber

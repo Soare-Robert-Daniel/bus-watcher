@@ -89,6 +89,33 @@ export const openApiSpec = {
 				},
 			},
 		},
+		"/api/v1/routes/geojson": {
+			get: {
+				summary: "Get route geometry",
+				description:
+					"Returns GeoJSON FeatureCollection containing the raw route geometries for the tracked routes (418, 420, 438). Cached on disk and refreshed daily.",
+				tags: ["Routes"],
+				responses: {
+					"200": {
+						description:
+							"GeoJSON FeatureCollection with tracked route geometries",
+						content: {
+							"application/json": {
+								schema: { $ref: "#/components/schemas/GeoJsonCollection" },
+							},
+						},
+					},
+					"503": {
+						description: "GeoJSON data unavailable",
+						content: {
+							"application/json": {
+								schema: { $ref: "#/components/schemas/ErrorResponse" },
+							},
+						},
+					},
+				},
+			},
+		},
 		"/api/v1/schema": {
 			get: {
 				summary: "OpenAPI schema",
@@ -212,11 +239,60 @@ export const openApiSpec = {
 				},
 				required: ["error"],
 			},
+			GeoJsonCollection: {
+				type: "object",
+				description:
+					"GeoJSON FeatureCollection containing tracked route geometries",
+				properties: {
+					type: {
+						type: "string",
+						enum: ["FeatureCollection"],
+					},
+					features: {
+						type: "array",
+						items: { $ref: "#/components/schemas/GeoJsonFeature" },
+					},
+				},
+				required: ["type", "features"],
+			},
+			GeoJsonFeature: {
+				type: "object",
+				description: "GeoJSON Feature with route LineString geometry",
+				properties: {
+					type: { type: "string", enum: ["Feature"] },
+					properties: {
+						type: "object",
+						properties: {
+							route_id: { type: "string", description: "Internal route ID" },
+						},
+					},
+					geometry: { $ref: "#/components/schemas/GeoJsonLineString" },
+				},
+				required: ["type", "properties", "geometry"],
+			},
+			GeoJsonLineString: {
+				type: "object",
+				description: "GeoJSON LineString geometry",
+				properties: {
+					type: { type: "string", enum: ["LineString"] },
+					coordinates: {
+						type: "array",
+						items: {
+							type: "array",
+							items: { type: "number" },
+							description: "[longitude, latitude] coordinate pair",
+						},
+						description: "Array of [lng, lat] coordinate pairs",
+					},
+				},
+				required: ["type", "coordinates"],
+			},
 		},
 	},
 	tags: [
 		{ name: "Health", description: "Service health checks" },
 		{ name: "Bus", description: "Real-time bus position data" },
+		{ name: "Routes", description: "Route geometry data" },
 		{ name: "Meta", description: "API metadata and schema" },
 	],
 } as const;

@@ -26,7 +26,9 @@ const program = Effect.gen(function* () {
 	yield* motion.recoverFromDb;
 
 	// Build runtime for the API handler (runs Effects outside the main fiber)
-	const runtime = yield* Effect.runtime<MotionService | RateLimitService>();
+	const runtime = yield* Effect.runtime<
+		MotionService | RateLimitService | GeoService
+	>();
 
 	// Start the polling stream in the background
 	const stream = makePollStream();

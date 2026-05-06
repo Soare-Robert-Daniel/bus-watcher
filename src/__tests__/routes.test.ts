@@ -2,11 +2,42 @@ import { describe, expect, it } from "bun:test";
 import { ConfigProvider, Effect, Layer } from "effect";
 import { createHandler } from "../api/routes.ts";
 import type { EnrichedBusPosition } from "../lib/types.ts";
+import { GeoService } from "../services/GeoService.ts";
 import { MotionService } from "../services/MotionService.ts";
 import {
 	RateLimitLive,
 	type RateLimitService,
 } from "../services/RateLimitService.ts";
+
+const MOCK_GEOJSON = {
+	type: "FeatureCollection",
+	features: [
+		{
+			type: "Feature",
+			properties: { route_id: "PV1_418" },
+			geometry: {
+				type: "LineString",
+				coordinates: [
+					[23.5, 46.7],
+					[23.7, 46.9],
+				],
+			},
+		},
+	],
+};
+
+const MockGeoService = Layer.succeed(
+	GeoService,
+	GeoService.of({
+		getRoute: () => undefined,
+		snap: () => ({
+			projectedKm: 1.5,
+			index: 0,
+			tangent: [1, 0] as [number, number],
+		}),
+		getGeoJson: () => Effect.succeed(MOCK_GEOJSON),
+	}),
+);
 
 const MockMotionService = Layer.succeed(
 	MotionService,
@@ -41,11 +72,16 @@ const configProvider = ConfigProvider.fromMap(
 	]),
 );
 
-const fullLayer = Layer.merge(MockMotionService, RateLimitLive);
+const fullLayer = Layer.merge(
+	Layer.merge(MockMotionService, MockGeoService),
+	RateLimitLive,
+);
 
 const testRuntime = await Effect.runPromise(
 	Effect.gen(function* () {
-		return yield* Effect.runtime<MotionService | RateLimitService>();
+		return yield* Effect.runtime<
+			MotionService | RateLimitService | GeoService
+		>();
 	}).pipe(Effect.provide(fullLayer), Effect.withConfigProvider(configProvider)),
 );
 
@@ -92,5 +128,21 @@ describe("createHandler", () => {
 		expect(body.buses).toHaveLength(1);
 		expect(body.buses[0].id).toBe("V123");
 		expect(body.fetchedAt).toBeDefined();
+	});
+
+	it("should return GeoJSON for /api/v1/routes/geojson", async () => {
+		const req = new Request("http://localhost/api/v1/routes/geojson");
+		const res = await handler(req);
+		expect(res.status).toBe(200);
+		const body = await res.json();
+		expect(body.type).toBe("FeatureCollection");
+		expect(body.features).toHaveLength(1);
+		expect(body.features[0].properties.route_id).toBe("PV1_418");
+	});
+
+	it("should set Cache-Control header on GeoJSON response", async () => {
+		const req = new Request("http://localhost/api/v1/routes/geojson");
+		const res = await handler(req);
+		expect(res.headers.get("Cache-Control")).toBe("public, max-age=86400");
 	});
 });
