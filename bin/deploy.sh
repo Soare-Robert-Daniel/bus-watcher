@@ -6,7 +6,9 @@ SERVICE="bus-watcher"
 HEALTH_URL="http://localhost:3100/api/v1/health"
 HEALTH_RETRIES=10
 HEALTH_INTERVAL=2
-SYSTEMD_UNIT="/etc/systemd/system/${SERVICE}.service"
+QUADLET_DIR="/etc/containers/systemd"
+QUADLET_FILE="${QUADLET_DIR}/${SERVICE}.container"
+LEGACY_UNIT="/etc/systemd/system/${SERVICE}.service"
 
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
 SRC_DIR="$(cd "$SCRIPT_DIR/.." && pwd)"
@@ -15,7 +17,7 @@ SRC_DIR="$(cd "$SCRIPT_DIR/.." && pwd)"
 # shellcheck source=/dev/null
 source "${SRC_DIR}/container.env"
 
-echo "Deploying bus-watcher via Podman..."
+echo "Deploying bus-watcher via Podman Quadlet..."
 
 # --- Pre-flight checks ---
 
@@ -30,17 +32,24 @@ if [ ! -d "$APP_DIR" ]; then
 	exit 1
 fi
 
-# --- Cleanup old system-level systemd service (from non-container deploy) ---
+# --- Cleanup legacy podman-generate-systemd unit (if present) ---
 
-if [ -f "$SYSTEMD_UNIT" ]; then
-	echo "Removing old system-level systemd service..."
+if [ -f "$LEGACY_UNIT" ]; then
+	echo "Removing legacy systemd unit from podman generate systemd..."
 	if systemctl is-active --quiet "$SERVICE" 2>/dev/null; then
 		sudo systemctl stop "$SERVICE"
 	fi
 	sudo systemctl disable "$SERVICE" 2>/dev/null || true
-	sudo rm "$SYSTEMD_UNIT"
+	sudo rm "$LEGACY_UNIT"
 	sudo systemctl daemon-reload
-	echo "Old system service removed."
+	echo "Legacy unit removed."
+fi
+
+# Also remove any leftover manually-managed container
+if podman ps -a --format '{{.Names}}' | grep -q "^${CONTAINER_NAME}$"; then
+	echo "Removing old manually-managed container..."
+	podman stop "$CONTAINER_NAME" 2>/dev/null || true
+	podman rm "$CONTAINER_NAME" 2>/dev/null || true
 fi
 
 # --- Build images ---
@@ -79,35 +88,52 @@ else
 	echo "No migrations found, skipping."
 fi
 
-# --- Stop and remove old container ---
+# --- Write Quadlet unit file ---
 
-if podman ps -a --format '{{.Names}}' | grep -q "^${CONTAINER_NAME}$"; then
-	echo "Stopping old container..."
-	podman stop "$CONTAINER_NAME" 2>/dev/null || true
-	podman rm "$CONTAINER_NAME" 2>/dev/null || true
+echo "Writing Quadlet unit file..."
+
+sudo mkdir -p "$QUADLET_DIR"
+
+# Resolve ENV_FILE to absolute path for the container file
+REAL_ENV_FILE="$(readlink -f "$ENV_FILE")"
+
+sudo tee "$QUADLET_FILE" > /dev/null <<EOF
+[Unit]
+Description=Bus Watcher - Real-time bus GPS tracking service
+After=network-online.target
+Wants=network-online.target
+
+[Container]
+Image=localhost/${IMAGE_NAME}:${IMAGE_TAG}
+ContainerName=${CONTAINER_NAME}
+PublishPort=${HOST_PORT}:${CONTAINER_PORT}
+EnvironmentFile=${REAL_ENV_FILE}
+Environment=PORT=${CONTAINER_PORT}
+Volume=${DB_VOLUME}:/app/storage
+
+[Service]
+Restart=always
+RestartSec=5
+ExecStartPre=/usr/bin/podman image exists localhost/${IMAGE_NAME}:${IMAGE_TAG}
+
+[Install]
+WantedBy=multi-user.target
+EOF
+
+# --- Reload systemd and generate persistent service unit ---
+
+echo "Reloading systemd (Quadlet will generate the service unit)..."
+sudo systemctl daemon-reload
+
+# Quadlet generates units in /run/systemd/generator/ which can't be enabled.
+# Copy the generated unit to /etc/systemd/system/ so it persists and can be enabled.
+GENERATED_UNIT="/run/systemd/generator/${SERVICE}.service"
+if [ -f "$GENERATED_UNIT" ]; then
+	sudo cp "$GENERATED_UNIT" "/etc/systemd/system/${SERVICE}.service"
+	sudo systemctl daemon-reload
 fi
 
-# --- Run new container ---
-
-echo "Starting container ${CONTAINER_NAME}..."
-podman run --detach \
-	--name "$CONTAINER_NAME" \
-	-p "${HOST_PORT}:${CONTAINER_PORT}" \
-	--env-file "${ENV_FILE}" \
-	-e "PORT=${CONTAINER_PORT}" \
-	-v "${DB_VOLUME}:/app/storage" \
-	--restart=always \
-	"${IMAGE_NAME}:${IMAGE_TAG}"
-
-# --- Generate systemd unit ---
-
-echo "Generating systemd unit for container..."
-podman generate systemd \
-	--name "$CONTAINER_NAME" \
-	--new \
-	| sudo tee "$SYSTEMD_UNIT" > /dev/null
-
-sudo systemctl daemon-reload
+echo "Starting ${SERVICE} service..."
 sudo systemctl enable --now "$SERVICE"
 
 # --- Health check ---
@@ -128,37 +154,25 @@ else
 	echo "ERROR: Health check failed after $HEALTH_RETRIES attempts."
 	echo "Rolling back to previous image..."
 	sudo systemctl stop "$SERVICE" 2>/dev/null || true
-	podman stop "$CONTAINER_NAME" 2>/dev/null || true
-	podman rm "$CONTAINER_NAME" 2>/dev/null || true
 
-	if podman image exists "${IMAGE_NAME}:previous" 2>/dev/null; then
-		podman run --detach \
-			--name "$CONTAINER_NAME" \
-			-p "${HOST_PORT}:${CONTAINER_PORT}" \
-			--env-file "${ENV_FILE}" \
-			-e "PORT=${CONTAINER_PORT}" \
-			-v "${DB_VOLUME}:/app/storage" \
-			--restart=always \
-			"${IMAGE_NAME}:previous"
-		podman generate systemd \
-			--name "$CONTAINER_NAME" \
-			--new \
-			| sudo tee "$SYSTEMD_UNIT" > /dev/null
+	if podman image exists "localhost/${IMAGE_NAME}:previous" 2>/dev/null; then
+		sudo sed -i "s|Image=.*|Image=localhost/${IMAGE_NAME}:previous|" "$QUADLET_FILE"
 		sudo systemctl daemon-reload
 		sudo systemctl enable --now "$SERVICE"
-		echo "Rollback complete. Check logs: podman logs $CONTAINER_NAME -f"
+		echo "Rollback complete. Check logs: journalctl -u ${SERVICE} -f"
 	fi
 	exit 1
 fi
 
 # --- Tag current image as previous for rollback ---
 
-podman tag "${IMAGE_NAME}:${IMAGE_TAG}" "${IMAGE_NAME}:previous" 2>/dev/null || true
+podman tag "localhost/${IMAGE_NAME}:${IMAGE_TAG}" "localhost/${IMAGE_NAME}:previous" 2>/dev/null || true
 
 echo ""
 echo "Deploy complete."
 echo "  Image: ${IMAGE_NAME}:${IMAGE_TAG}"
 echo "  Port: ${HOST_PORT} -> ${CONTAINER_PORT}"
 echo "  DB volume: ${DB_VOLUME}"
+echo "  Quadlet: ${QUADLET_FILE}"
 echo "  Rollback image: ${IMAGE_NAME}:previous"
-echo "  Logs: podman logs ${CONTAINER_NAME} -f"
+echo "  Logs: journalctl -u ${SERVICE} -f"

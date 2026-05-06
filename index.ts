@@ -15,7 +15,7 @@ import { makePollStream } from "./src/stream/bus-poll.ts";
 // Provide deps to MotionLive, then merge all independent layers
 const AppLive = Layer.merge(
 	Layer.provide(MotionLive, Layer.merge(DatabaseLive, GeoLive)),
-	Layer.merge(RateLimitLive, UpstreamLive),
+	Layer.merge(Layer.merge(RateLimitLive, UpstreamLive), GeoLive),
 );
 
 const program = Effect.gen(function* () {
