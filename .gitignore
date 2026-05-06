@@ -37,3 +37,6 @@ storage/
 # Finder (MacOS) folder config
 .DS_Store
 .factory
+.bun
+.config
+.local
