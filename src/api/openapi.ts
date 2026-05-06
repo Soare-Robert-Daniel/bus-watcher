@@ -28,6 +28,47 @@ export const openApiSpec = {
 				},
 			},
 		},
+		"/api/v1/buses": {
+			get: {
+				summary: "Get all bus positions",
+				description:
+					"Returns enriched real-time bus positions across all tracked routes (418, 420, 438) with computed direction, speed, and ETA. Rate limited to 30 requests/minute per IP.",
+				tags: ["Bus"],
+				responses: {
+					"200": {
+						description: "Enriched bus positions for all routes",
+						content: {
+							"application/json": {
+								schema: { $ref: "#/components/schemas/EnrichedBusResponse" },
+							},
+						},
+					},
+					"429": {
+						description: "Rate limit exceeded",
+						headers: {
+							"Retry-After": {
+								schema: { type: "integer" },
+								description: "Seconds until the rate limit window resets",
+							},
+						},
+						content: {
+							"application/json": {
+								schema: { $ref: "#/components/schemas/ErrorResponse" },
+								example: { error: "Too many requests" },
+							},
+						},
+					},
+					"500": {
+						description: "Internal server error",
+						content: {
+							"application/json": {
+								schema: { $ref: "#/components/schemas/ErrorResponse" },
+							},
+						},
+					},
+				},
+			},
+		},
 		"/api/v1/bus/{routeNumber}": {
 			get: {
 				summary: "Get bus positions for a route",

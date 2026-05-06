@@ -59,6 +59,48 @@ export function createHandler(
 			);
 		}
 
+		// All bus data: GET /api/v1/buses
+		if (url.pathname === "/api/v1/buses") {
+			const ip = getRemoteIp(request);
+
+			return runPromise(
+				Effect.gen(function* () {
+					const rateLimit = yield* RateLimitService;
+					const allowed = yield* rateLimit.check(ip);
+					if (!allowed) {
+						return new Response(
+							JSON.stringify({ error: "Too many requests" }),
+							{
+								status: 429,
+								headers: {
+									"Content-Type": "application/json",
+									"Retry-After": "60",
+								},
+							},
+						);
+					}
+
+					const motion = yield* MotionService;
+					const buses = yield* motion.getAll();
+					const fetchedAt = motion.fetchedAt();
+
+					const body: EnrichedBusResponse = { buses, fetchedAt };
+					return new Response(JSON.stringify(body), {
+						headers: {
+							"Content-Type": "application/json",
+							"Cache-Control": "no-cache",
+						},
+					});
+				}),
+			).catch(
+				() =>
+					new Response(JSON.stringify({ error: "Internal server error" }), {
+						status: 500,
+						headers: { "Content-Type": "application/json" },
+					}),
+			);
+		}
+
 		// Bus data endpoint: GET /api/v1/bus/:routeNumber
 		const busMatch = url.pathname.match(/^\/api\/v1\/bus\/(\d+)$/);
 		if (busMatch) {

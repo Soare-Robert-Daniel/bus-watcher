@@ -39,27 +39,44 @@ const MockGeoService = Layer.succeed(
 	}),
 );
 
+const ALL_BUSES: EnrichedBusPosition[] = [
+	{
+		id: "V123",
+		latitude: 46.77,
+		longitude: 23.59,
+		timestamp: "2024-05-06T14:30:00.000+03:00",
+		routeId: "PV1_418",
+		directionId: 0,
+		directionComputed: false,
+		projectedKm: 5.0,
+		remainingDistanceKm: 15.0,
+		avgSpeedKmH: 30.0,
+		speedProgress: 1,
+		etaMinutes: 30,
+	},
+	{
+		id: "V456",
+		latitude: 46.8,
+		longitude: 23.62,
+		timestamp: "2024-05-06T14:30:00.000+03:00",
+		routeId: "PV1_420",
+		directionId: 1,
+		directionComputed: true,
+		projectedKm: 8.0,
+		remainingDistanceKm: 12.0,
+		avgSpeedKmH: 25.0,
+		speedProgress: 0.8,
+		etaMinutes: 29,
+	},
+];
+
 const MockMotionService = Layer.succeed(
 	MotionService,
 	MotionService.of({
 		updateAll: () => Effect.void,
 		getByRoute: (routeId: string) =>
-			Effect.succeed([
-				{
-					id: "V123",
-					latitude: 46.77,
-					longitude: 23.59,
-					timestamp: "2024-05-06T14:30:00.000+03:00",
-					routeId,
-					directionId: 0,
-					directionComputed: false,
-					projectedKm: 5.0,
-					remainingDistanceKm: 15.0,
-					avgSpeedKmH: 30.0,
-					speedProgress: 1,
-					etaMinutes: 30,
-				} satisfies EnrichedBusPosition,
-			]),
+			Effect.succeed(ALL_BUSES.filter((b) => b.routeId === routeId)),
+		getAll: () => Effect.succeed(ALL_BUSES),
 		recoverFromDb: Effect.void,
 		fetchedAt: () => "2024-05-06T14:30:00.000+03:00",
 	}),
@@ -128,6 +145,23 @@ describe("createHandler", () => {
 		expect(body.buses).toHaveLength(1);
 		expect(body.buses[0].id).toBe("V123");
 		expect(body.fetchedAt).toBeDefined();
+	});
+
+	it("should return all bus data for /api/v1/buses", async () => {
+		const req = new Request("http://localhost/api/v1/buses");
+		const res = await handler(req);
+		expect(res.status).toBe(200);
+		const body = await res.json();
+		expect(body.buses).toHaveLength(2);
+		expect(body.buses.map((b: EnrichedBusPosition) => b.id)).toContain("V123");
+		expect(body.buses.map((b: EnrichedBusPosition) => b.id)).toContain("V456");
+		expect(body.fetchedAt).toBeDefined();
+	});
+
+	it("should set no-cache header on /api/v1/buses response", async () => {
+		const req = new Request("http://localhost/api/v1/buses");
+		const res = await handler(req);
+		expect(res.headers.get("Cache-Control")).toBe("no-cache");
 	});
 
 	it("should return GeoJSON for /api/v1/routes/geojson", async () => {

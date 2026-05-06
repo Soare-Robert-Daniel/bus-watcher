@@ -24,6 +24,7 @@ export class MotionService extends Context.Tag("MotionService")<
 		readonly getByRoute: (
 			routeId: string,
 		) => Effect.Effect<EnrichedBusPosition[], Error>;
+		readonly getAll: () => Effect.Effect<EnrichedBusPosition[], Error>;
 		readonly recoverFromDb: Effect.Effect<void, Error>;
 		readonly fetchedAt: () => string;
 	}
@@ -227,57 +228,66 @@ export const MotionLive = Layer.effect(
 				yield* SynchronizedRef.set(fetchedAtRef, toOffsetISO(nowDate, tz));
 			});
 
+		const enrichState = (state: BusMotionState): EnrichedBusPosition => {
+			const route = geo.getRoute(state.routeId);
+			const direction =
+				typeof state.computedDirectionId === "number"
+					? state.computedDirectionId
+					: null;
+
+			let remainingDistanceKm: number | null = null;
+			if (
+				route &&
+				typeof state.projectedKm === "number" &&
+				direction !== null
+			) {
+				remainingDistanceKm =
+					direction === 0
+						? route.totalLengthKm - state.projectedKm
+						: state.projectedKm;
+			}
+
+			const { avgSpeedKmH, speedProgress } = computeAvgSpeedKmH(
+				state.speedHistory,
+			);
+			const etaMinutes = calculateEta(remainingDistanceKm, avgSpeedKmH);
+
+			return {
+				id: state.entityId,
+				label: state.label,
+				licensePlate: state.licensePlate,
+				latitude: state.lat,
+				longitude: state.lng,
+				timestamp: toOffsetISO(new Date(state.lastUpdated), tz),
+				routeId: state.routeId,
+				directionId: direction,
+				directionComputed: state.directionComputed ?? false,
+				startTime: state.startTime,
+				projectedKm: state.projectedKm ?? null,
+				remainingDistanceKm,
+				avgSpeedKmH,
+				speedProgress,
+				etaMinutes,
+			};
+		};
+
 		const getByRoute = (routeId: string) =>
 			Effect.gen(function* () {
 				const map = yield* SynchronizedRef.get(stateRef);
-				const route = geo.getRoute(routeId);
 				const result: EnrichedBusPosition[] = [];
 
 				for (const state of map.values()) {
 					if (state.routeId !== routeId) continue;
-
-					const direction =
-						typeof state.computedDirectionId === "number"
-							? state.computedDirectionId
-							: null;
-
-					let remainingDistanceKm: number | null = null;
-					if (
-						route &&
-						typeof state.projectedKm === "number" &&
-						direction !== null
-					) {
-						remainingDistanceKm =
-							direction === 0
-								? route.totalLengthKm - state.projectedKm
-								: state.projectedKm;
-					}
-
-					const { avgSpeedKmH, speedProgress } = computeAvgSpeedKmH(
-						state.speedHistory,
-					);
-					const etaMinutes = calculateEta(remainingDistanceKm, avgSpeedKmH);
-
-					result.push({
-						id: state.entityId,
-						label: state.label,
-						licensePlate: state.licensePlate,
-						latitude: state.lat,
-						longitude: state.lng,
-						timestamp: toOffsetISO(new Date(state.lastUpdated), tz),
-						routeId: state.routeId,
-						directionId: direction,
-						directionComputed: state.directionComputed ?? false,
-						startTime: state.startTime,
-						projectedKm: state.projectedKm ?? null,
-						remainingDistanceKm,
-						avgSpeedKmH,
-						speedProgress,
-						etaMinutes,
-					});
+					result.push(enrichState(state));
 				}
 
 				return result;
+			});
+
+		const getAll = () =>
+			Effect.gen(function* () {
+				const map = yield* SynchronizedRef.get(stateRef);
+				return Array.from(map.values()).map(enrichState);
 			});
 
 		const fetchedAt = () => {
@@ -286,6 +296,6 @@ export const MotionLive = Layer.effect(
 			return Effect.runSync(SynchronizedRef.get(fetchedAtRef));
 		};
 
-		return { updateAll, getByRoute, recoverFromDb, fetchedAt };
+		return { updateAll, getByRoute, getAll, recoverFromDb, fetchedAt };
 	}),
 );
