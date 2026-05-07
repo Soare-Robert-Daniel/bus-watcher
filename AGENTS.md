@@ -182,6 +182,7 @@ Environment-based configuration uses `Config.string("ENV_VAR").pipe(Config.withD
 | `MIN_MOVEMENT_KM` | 0.02 | Minimum bus movement to process direction |
 | `MIN_DIRECTION_SCORE` | 0.15 | Dot-product threshold for direction classification |
 | Poll interval | 15 seconds | `Schedule.spaced("15 seconds")` |
+| Stationary threshold | 600,000 ms (10 min) | Configurable via `STATIONARY_THRESHOLD_MS` |
 | Rate limit | 30 req/min per IP | Configurable via `RATE_LIMIT_MAX` / `RATE_LIMIT_WINDOW_MS` |
 
 ## Environment Variables
@@ -195,6 +196,7 @@ Environment-based configuration uses `Config.string("ENV_VAR").pipe(Config.withD
 | `TZ` | `Europe/Bucharest` | Timezone for API response timestamps |
 | `RATE_LIMIT_MAX` | 30 | Max requests per window per IP |
 | `RATE_LIMIT_WINDOW_MS` | 60,000 | Rate limit window in ms |
+| `STATIONARY_THRESHOLD_MS` | 600,000 | Time without movement before bus is marked stationary (10 min) |
 
 ## Database
 

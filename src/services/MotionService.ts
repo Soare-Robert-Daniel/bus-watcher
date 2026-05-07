@@ -5,11 +5,13 @@ import { DatabaseService } from "../db/client.ts";
 import { busPings } from "../db/schema.ts";
 import { toOffsetISO } from "../lib/time.ts";
 import type {
+	BusDirection,
 	BusMotionState,
 	BusPosition,
 	EnrichedBusPosition,
 	SpeedHistoryEntry,
 } from "../lib/types.ts";
+import { BusDirection as BusDirectionVal } from "../lib/types.ts";
 import { GeoService } from "./GeoService.ts";
 
 const SPEED_HISTORY_WINDOW_MS = 300_000; // 5 min
@@ -72,6 +74,9 @@ export const MotionLive = Layer.effect(
 		const tz = yield* Config.string("TZ").pipe(
 			Config.withDefault("Europe/Bucharest"),
 		);
+		const stationaryThresholdMs = yield* Config.number(
+			"STATIONARY_THRESHOLD_MS",
+		).pipe(Config.withDefault(600_000));
 
 		const stateRef = yield* SynchronizedRef.make(
 			new Map<string, BusMotionState>(),
@@ -117,6 +122,14 @@ export const MotionLive = Layer.effect(
 					}
 				}
 
+				// Reconstruct lastMovedAt: find the last entry where projectedKm changed
+				let lastMovedAt = pings[0]?.createdAt.getTime() ?? Date.now();
+				for (let i = 1; i < history.length; i++) {
+					if (history[i]?.projectedKm !== history[i - 1]?.projectedKm) {
+						lastMovedAt = history[i]?.timestamp ?? lastMovedAt;
+					}
+				}
+
 				const lastSnap = geo.snap(last.routeId, last.latitude, last.longitude);
 				newMap.set(entityId, {
 					entityId,
@@ -124,6 +137,7 @@ export const MotionLive = Layer.effect(
 					lat: last.latitude,
 					lng: last.longitude,
 					lastUpdated: last.createdAt.getTime(),
+					lastMovedAt,
 					projectedKm: lastSnap?.projectedKm,
 					speedHistory: history,
 				});
@@ -177,6 +191,18 @@ export const MotionLive = Layer.effect(
 							});
 						}
 
+						// Check if bus has moved significantly
+						let hasMoved = false;
+						if (prev) {
+							const movedKm = turf.distance(
+								turf.point([prev.lng, prev.lat]),
+								turf.point([bus.longitude, bus.latitude]),
+								{ units: "kilometers" },
+							);
+							hasMoved = movedKm >= MIN_MOVEMENT_KM;
+						}
+						const lastMovedAt = hasMoved ? now : (prev?.lastMovedAt ?? now);
+
 						// Direction detection
 						let computedDirectionId = prev?.computedDirectionId;
 						let directionComputed = prev?.directionComputed ?? false;
@@ -185,12 +211,7 @@ export const MotionLive = Layer.effect(
 							const moveDx = bus.longitude - prev.lng;
 							const moveDy = bus.latitude - prev.lat;
 							const moveMag = Math.sqrt(moveDx * moveDx + moveDy * moveDy);
-							const movedKm = turf.distance(
-								turf.point([prev.lng, prev.lat]),
-								turf.point([bus.longitude, bus.latitude]),
-								{ units: "kilometers" },
-							);
-							if (movedKm >= MIN_MOVEMENT_KM && moveMag > 0) {
+							if (hasMoved && moveMag > 0) {
 								const nx = moveDx / moveMag;
 								const ny = moveDy / moveMag;
 								const dot = nx * snapped.tangent[0] + ny * snapped.tangent[1];
@@ -213,6 +234,7 @@ export const MotionLive = Layer.effect(
 							lat: bus.latitude,
 							lng: bus.longitude,
 							lastUpdated: now,
+							lastMovedAt,
 							projectedKm: snapped?.projectedKm,
 							computedDirectionId,
 							directionComputed,
@@ -230,27 +252,41 @@ export const MotionLive = Layer.effect(
 
 		const enrichState = (state: BusMotionState): EnrichedBusPosition => {
 			const route = geo.getRoute(state.routeId);
-			const direction =
-				typeof state.computedDirectionId === "number"
-					? state.computedDirectionId
-					: null;
+			const isStationary =
+				state.lastUpdated - state.lastMovedAt >= stationaryThresholdMs;
+
+			let direction: BusDirection;
+			if (isStationary) {
+				direction = BusDirectionVal.Stationary;
+			} else if (typeof state.computedDirectionId === "number") {
+				direction =
+					state.computedDirectionId === 0
+						? BusDirectionVal.Outbound
+						: BusDirectionVal.Inbound;
+			} else {
+				direction = BusDirectionVal.Unknown;
+			}
 
 			let remainingDistanceKm: number | null = null;
 			if (
 				route &&
 				typeof state.projectedKm === "number" &&
-				direction !== null
+				typeof state.computedDirectionId === "number" &&
+				!isStationary
 			) {
 				remainingDistanceKm =
-					direction === 0
+					state.computedDirectionId === 0
 						? route.totalLengthKm - state.projectedKm
 						: state.projectedKm;
 			}
 
-			const { avgSpeedKmH, speedProgress } = computeAvgSpeedKmH(
+			const { avgSpeedKmH: rawSpeedKmH, speedProgress } = computeAvgSpeedKmH(
 				state.speedHistory,
 			);
-			const etaMinutes = calculateEta(remainingDistanceKm, avgSpeedKmH);
+			const avgSpeedKmH = isStationary ? 0 : rawSpeedKmH;
+			const etaMinutes = isStationary
+				? null
+				: calculateEta(remainingDistanceKm, rawSpeedKmH);
 
 			return {
 				id: state.entityId,
@@ -260,7 +296,7 @@ export const MotionLive = Layer.effect(
 				longitude: state.lng,
 				timestamp: toOffsetISO(new Date(state.lastUpdated), tz),
 				routeId: state.routeId,
-				directionId: direction,
+				direction,
 				directionComputed: state.directionComputed ?? false,
 				startTime: state.startTime,
 				projectedKm: state.projectedKm ?? null,

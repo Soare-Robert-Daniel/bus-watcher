@@ -208,10 +208,11 @@ export const openApiSpec = {
 						type: "string",
 						description: "Internal route ID (e.g. PV1_418)",
 					},
-					directionId: {
-						type: "integer",
-						nullable: true,
-						description: "0 = outbound, 1 = inbound, null = unknown",
+					direction: {
+						type: "string",
+						description:
+							'Bus direction/status: "outbound" = tur, "inbound" = retur, "stationary" = not moving for 10+ min, "unknown" = direction not yet determined',
+						enum: ["outbound", "inbound", "stationary", "unknown"],
 					},
 					directionComputed: {
 						type: "boolean",
@@ -253,7 +254,7 @@ export const openApiSpec = {
 					"longitude",
 					"timestamp",
 					"routeId",
-					"directionId",
+					"direction",
 					"directionComputed",
 					"speedProgress",
 				],

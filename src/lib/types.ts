@@ -1,3 +1,12 @@
+export const BusDirection = {
+	Outbound: "outbound",
+	Inbound: "inbound",
+	Stationary: "stationary",
+	Unknown: "unknown",
+} as const;
+
+export type BusDirection = (typeof BusDirection)[keyof typeof BusDirection];
+
 export interface BusPosition {
 	id: string;
 	label: string;
@@ -22,6 +31,8 @@ export interface BusMotionState {
 	lng: number;
 	/** Unix ms of latest update */
 	lastUpdated: number;
+	/** Unix ms when the bus last moved >= MIN_MOVEMENT_KM */
+	lastMovedAt: number;
 	projectedKm?: number;
 	computedDirectionId?: number;
 	/** Whether direction was inferred (true) or provided by upstream (false) */
@@ -42,7 +53,8 @@ export interface EnrichedBusPosition {
 	/** ISO 8601 with offset, server-assigned */
 	timestamp: string;
 	routeId: string;
-	directionId: number | null;
+	direction: BusDirection;
+	/** Whether direction was inferred from movement (true) or provided by upstream (false). Only meaningful when direction is "outbound" or "inbound". */
 	directionComputed: boolean;
 	startTime?: string;
 	projectedKm: number | null;

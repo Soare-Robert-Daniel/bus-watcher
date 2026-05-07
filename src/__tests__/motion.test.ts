@@ -4,11 +4,14 @@ import { ConfigProvider, Effect, Layer } from "effect";
 import type { Database } from "../db/client.ts";
 import { DatabaseService } from "../db/client.ts";
 import type { BusPosition } from "../lib/types.ts";
+import { BusDirection } from "../lib/types.ts";
 import { GeoService, type SnapResult } from "../services/GeoService.ts";
 import { MotionLive, MotionService } from "../services/MotionService.ts";
 
 function makeTestConfig(overrides: Record<string, string>) {
-	return ConfigProvider.fromMap(new Map(Object.entries(overrides)));
+	return ConfigProvider.fromMap(
+		new Map([["TZ", "UTC"], ...Object.entries(overrides)]),
+	);
 }
 
 const MOCK_SNAP_RESULT: SnapResult = {
@@ -54,7 +57,7 @@ const MockDatabaseService = Layer.succeed(
 
 const TestLayer = Layer.merge(MockGeoService, MockDatabaseService);
 
-const provider = makeTestConfig({ TZ: "UTC" });
+const provider = makeTestConfig({});
 
 function runTest<A>(effect: Effect.Effect<A, Error, MotionService>) {
 	return Effect.runPromise(
@@ -62,6 +65,20 @@ function runTest<A>(effect: Effect.Effect<A, Error, MotionService>) {
 			Effect.provide(MotionLive),
 			Effect.provide(TestLayer),
 			Effect.withConfigProvider(provider),
+		),
+	);
+}
+
+function runTestWithConfig<A>(
+	effect: Effect.Effect<A, Error, MotionService>,
+	configOverrides: Record<string, string>,
+) {
+	const cfg = makeTestConfig(configOverrides);
+	return Effect.runPromise(
+		effect.pipe(
+			Effect.provide(MotionLive),
+			Effect.provide(TestLayer),
+			Effect.withConfigProvider(cfg),
 		),
 	);
 }
@@ -111,7 +128,7 @@ describe("MotionService", () => {
 				}),
 			);
 
-			expect(result[0]?.directionId).toBe(1);
+			expect(result[0]?.direction).toBe(BusDirection.Inbound);
 			expect(result[0]?.directionComputed).toBe(false);
 		});
 
@@ -159,7 +176,7 @@ describe("MotionService", () => {
 				}),
 			);
 
-			expect(result[0]?.directionId).toBe(0);
+			expect(result[0]?.direction).toBe(BusDirection.Outbound);
 			expect(result[0]?.remainingDistanceKm).toBe(15);
 		});
 
@@ -183,7 +200,7 @@ describe("MotionService", () => {
 				}),
 			);
 
-			expect(result[0]?.directionId).toBe(1);
+			expect(result[0]?.direction).toBe(BusDirection.Inbound);
 			expect(result[0]?.remainingDistanceKm).toBe(5);
 		});
 
@@ -215,6 +232,134 @@ describe("MotionService", () => {
 
 			expect(result).toHaveLength(1);
 			expect(result[0]?.id).toBe("V418");
+		});
+	});
+
+	describe("stationary detection", () => {
+		it("should mark bus as stationary when not moved for threshold duration", async () => {
+			const bus: BusPosition = {
+				id: "V300",
+				label: "Bus 6",
+				licensePlate: "KL-300",
+				latitude: 46.8,
+				longitude: 23.6,
+				routeId: "PV1_418",
+				directionId: 0,
+			};
+
+			// Use a very short stationary threshold (50ms)
+			const result = await runTestWithConfig(
+				Effect.gen(function* () {
+					const motion = yield* MotionService;
+					// First update establishes the position
+					yield* motion.updateAll([bus]);
+					// Wait for stationary threshold to pass
+					yield* Effect.sleep("100 millis");
+					// Second update at same position (no movement)
+					yield* motion.updateAll([bus]);
+					return yield* motion.getByRoute("PV1_418");
+				}),
+				{ STATIONARY_THRESHOLD_MS: "50" },
+			);
+
+			expect(result[0]?.direction).toBe(BusDirection.Stationary);
+			expect(result[0]?.avgSpeedKmH).toBe(0);
+			expect(result[0]?.etaMinutes).toBeNull();
+			expect(result[0]?.remainingDistanceKm).toBeNull();
+		});
+
+		it("should not mark bus as stationary when it is still moving", async () => {
+			const bus1: BusPosition = {
+				id: "V400",
+				label: "Bus 7",
+				licensePlate: "MN-400",
+				latitude: 46.8,
+				longitude: 23.6,
+				routeId: "PV1_418",
+				directionId: 0,
+			};
+			const bus2: BusPosition = {
+				id: "V400",
+				label: "Bus 7",
+				licensePlate: "MN-400",
+				latitude: 46.81,
+				longitude: 23.61,
+				routeId: "PV1_418",
+			};
+
+			const result = await runTestWithConfig(
+				Effect.gen(function* () {
+					const motion = yield* MotionService;
+					yield* motion.updateAll([bus1]);
+					yield* Effect.sleep("100 millis");
+					// Second update with movement
+					yield* motion.updateAll([bus2]);
+					return yield* motion.getByRoute("PV1_418");
+				}),
+				{ STATIONARY_THRESHOLD_MS: "50" },
+			);
+
+			expect(result[0]?.direction).not.toBe(BusDirection.Stationary);
+		});
+
+		it("should recover from stationary when bus moves again", async () => {
+			const bus: BusPosition = {
+				id: "V500",
+				label: "Bus 8",
+				licensePlate: "OP-500",
+				latitude: 46.8,
+				longitude: 23.6,
+				routeId: "PV1_418",
+				directionId: 0,
+			};
+			const busMoved: BusPosition = {
+				id: "V500",
+				label: "Bus 8",
+				licensePlate: "OP-500",
+				latitude: 46.81,
+				longitude: 23.61,
+				routeId: "PV1_418",
+			};
+
+			const result = await runTestWithConfig(
+				Effect.gen(function* () {
+					const motion = yield* MotionService;
+					yield* motion.updateAll([bus]);
+					yield* Effect.sleep("100 millis");
+					// Stationary
+					yield* motion.updateAll([bus]);
+					let buses = yield* motion.getByRoute("PV1_418");
+					expect(buses[0]?.direction).toBe(BusDirection.Stationary);
+					// Now move
+					yield* motion.updateAll([busMoved]);
+					buses = yield* motion.getByRoute("PV1_418");
+					return buses;
+				}),
+				{ STATIONARY_THRESHOLD_MS: "50" },
+			);
+
+			expect(result[0]?.direction).not.toBe(BusDirection.Stationary);
+		});
+
+		it("should set direction to unknown when no direction info and not stationary", async () => {
+			const bus: BusPosition = {
+				id: "V600",
+				label: "Bus 9",
+				licensePlate: "QR-600",
+				latitude: 46.8,
+				longitude: 23.6,
+				routeId: "PV1_418",
+			};
+
+			const result = await runTest(
+				Effect.gen(function* () {
+					const motion = yield* MotionService;
+					yield* motion.updateAll([bus]);
+					return yield* motion.getByRoute("PV1_418");
+				}),
+			);
+
+			expect(result[0]?.direction).toBe(BusDirection.Unknown);
 		});
 	});
 });

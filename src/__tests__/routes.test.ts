@@ -2,6 +2,7 @@ import { describe, expect, it } from "bun:test";
 import { ConfigProvider, Effect, Layer } from "effect";
 import { createHandler } from "../api/routes.ts";
 import type { EnrichedBusPosition } from "../lib/types.ts";
+import { BusDirection } from "../lib/types.ts";
 import { GeoService } from "../services/GeoService.ts";
 import { MotionService } from "../services/MotionService.ts";
 import {
@@ -46,7 +47,7 @@ const ALL_BUSES: EnrichedBusPosition[] = [
 		longitude: 23.59,
 		timestamp: "2024-05-06T14:30:00.000+03:00",
 		routeId: "PV1_418",
-		directionId: 0,
+		direction: BusDirection.Outbound,
 		directionComputed: false,
 		projectedKm: 5.0,
 		remainingDistanceKm: 15.0,
@@ -60,7 +61,7 @@ const ALL_BUSES: EnrichedBusPosition[] = [
 		longitude: 23.62,
 		timestamp: "2024-05-06T14:30:00.000+03:00",
 		routeId: "PV1_420",
-		directionId: 1,
+		direction: BusDirection.Inbound,
 		directionComputed: true,
 		projectedKm: 8.0,
 		remainingDistanceKm: 12.0,
