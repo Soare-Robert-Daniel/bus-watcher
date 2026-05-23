@@ -17,22 +17,80 @@ export const UpstreamLive = Layer.effect(
 		const url = yield* Config.string("UPSTREAM_URL").pipe(
 			Config.withDefault("https://maps.mo-bi.ro/api/busData"),
 		);
+		const userAgent = yield* Config.string("UPSTREAM_USER_AGENT").pipe(
+			Config.withDefault(
+				"Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/125.0.0.0 Safari/537.36",
+			),
+		);
+		const timeoutSeconds = yield* Config.string("UPSTREAM_TIMEOUT_S").pipe(
+			Config.withDefault("10"),
+		);
+		const useCurl = yield* Config.boolean("UPSTREAM_USE_CURL").pipe(
+			Config.withDefault(false),
+		);
 
-		const fetchBuses = Effect.gen(function* () {
-			const response = yield* Effect.tryPromise({
-				try: () => fetch(url, { headers: { Accept: "application/json" } }),
-				catch: (e) => new Error(`Upstream fetch failed: ${e}`),
-			});
-
-			if (!response.ok) {
-				return yield* Effect.fail(
-					new Error(`Upstream returned ${response.status}`),
+		const fetchViaCurl = async (): Promise<unknown> => {
+			const proc = Bun.spawn(
+				[
+					"curl",
+					"-sS",
+					"--fail-with-body",
+					"--max-time",
+					timeoutSeconds,
+					"-H",
+					`User-Agent: ${userAgent}`,
+					"-H",
+					"Accept: application/json",
+					url,
+				],
+				{ stdout: "pipe", stderr: "pipe" },
+			);
+			const [body, errOut, exitCode] = await Promise.all([
+				new Response(proc.stdout).text(),
+				new Response(proc.stderr).text(),
+				proc.exited,
+			]);
+			if (exitCode !== 0) {
+				throw new Error(
+					`curl exited ${exitCode}: ${errOut.trim() || body.trim() || "no output"}`,
 				);
 			}
+			try {
+				return JSON.parse(body);
+			} catch (e) {
+				throw new Error(`Upstream JSON parse failed: ${e}`);
+			}
+		};
 
+		const fetchViaFetch = async (): Promise<unknown> => {
+			const controller = new AbortController();
+			const t = setTimeout(
+				() => controller.abort(),
+				Number(timeoutSeconds) * 1000,
+			);
+			try {
+				const response = await fetch(url, {
+					headers: { Accept: "application/json", "User-Agent": userAgent },
+					signal: controller.signal,
+				});
+				if (!response.ok) {
+					throw new Error(`Upstream returned ${response.status}`);
+				}
+				return await response.json();
+			} finally {
+				clearTimeout(t);
+			}
+		};
+
+		yield* Effect.log(
+			`UpstreamService initialized (transport: ${useCurl ? "curl" : "fetch"})`,
+		);
+
+		const fetchBuses = Effect.gen(function* () {
 			const json = yield* Effect.tryPromise({
-				try: () => response.json(),
-				catch: (e) => new Error(`Upstream JSON parse failed: ${e}`),
+				try: () => (useCurl ? fetchViaCurl() : fetchViaFetch()),
+				catch: (e) =>
+					e instanceof Error ? e : new Error(`Upstream fetch failed: ${e}`),
 			});
 
 			const decoded = yield* Schema.decodeUnknown(RawApiResponseSchema)(

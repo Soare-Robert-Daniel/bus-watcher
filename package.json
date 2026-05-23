@@ -25,6 +25,7 @@
 		"test": "bun test",
 		"test:coverage": "bun test --coverage",
 		"test:watch": "bun test --watch",
-		"deploy": "bash ./bin/deploy.sh"
+		"deploy": "bash ./bin/deploy.sh",
+		"server:logs": "bash ./bin/goaccess-caddy.sh"
 	}
 }

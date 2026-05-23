@@ -1,5 +1,5 @@
 # --- Migration stage: full deps + drizzle-kit ---
-FROM docker.io/oven/bun:alpine AS migrate
+FROM docker.io/oven/bun:1.3.13-alpine AS migrate
 
 WORKDIR /app
 
@@ -12,7 +12,11 @@ COPY drizzle.config.ts ./
 CMD ["bun", "run", "drizzle-kit", "migrate"]
 
 # --- Runtime stage: production only ---
-FROM docker.io/oven/bun:alpine AS runtime
+FROM docker.io/oven/bun:1.3.13-alpine AS runtime
+
+RUN apk add --no-cache curl ca-certificates
+
+ENV UPSTREAM_USE_CURL=true
 
 WORKDIR /app
 

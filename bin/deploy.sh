@@ -8,7 +8,8 @@ HEALTH_RETRIES=10
 HEALTH_INTERVAL=2
 QUADLET_DIR="/etc/containers/systemd"
 QUADLET_FILE="${QUADLET_DIR}/${SERVICE}.container"
-LEGACY_UNIT="/etc/systemd/system/${SERVICE}.service"
+STATIC_UNIT="/etc/systemd/system/${SERVICE}.service"
+BUILD_NETWORK="${PODMAN_BUILD_NETWORK:-}"
 
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
 SRC_DIR="$(cd "$SCRIPT_DIR/.." && pwd)"
@@ -32,17 +33,17 @@ if [ ! -d "$APP_DIR" ]; then
 	exit 1
 fi
 
-# --- Cleanup legacy podman-generate-systemd unit (if present) ---
+# --- Cleanup static systemd unit so Quadlet owns the service ---
 
-if [ -f "$LEGACY_UNIT" ]; then
-	echo "Removing legacy systemd unit from podman generate systemd..."
+if [ -f "$STATIC_UNIT" ]; then
+	echo "Removing static systemd unit so Quadlet can generate the service..."
 	if systemctl is-active --quiet "$SERVICE" 2>/dev/null; then
 		sudo systemctl stop "$SERVICE"
 	fi
 	sudo systemctl disable "$SERVICE" 2>/dev/null || true
-	sudo rm "$LEGACY_UNIT"
+	sudo rm "$STATIC_UNIT"
 	sudo systemctl daemon-reload
-	echo "Legacy unit removed."
+	echo "Static unit removed."
 fi
 
 # Also remove any leftover manually-managed container
@@ -54,9 +55,16 @@ fi
 
 # --- Build images ---
 
+BUILD_NETWORK_ARGS=()
+if [ -n "$BUILD_NETWORK" ]; then
+	echo "Using Podman build network override: $BUILD_NETWORK"
+	BUILD_NETWORK_ARGS=(--network="$BUILD_NETWORK")
+fi
+
 echo "Building runtime image ${IMAGE_NAME}:${IMAGE_TAG}..."
 podman build \
 	-t "${IMAGE_NAME}:${IMAGE_TAG}" \
+	"${BUILD_NETWORK_ARGS[@]}" \
 	--target runtime \
 	-f "${SRC_DIR}/Containerfile" \
 	"${SRC_DIR}"
@@ -64,6 +72,7 @@ podman build \
 echo "Building migration image ${IMAGE_NAME}:migrate..."
 podman build \
 	-t "${IMAGE_NAME}:migrate" \
+	"${BUILD_NETWORK_ARGS[@]}" \
 	--target migrate \
 	-f "${SRC_DIR}/Containerfile" \
 	"${SRC_DIR}"
@@ -106,9 +115,9 @@ Wants=network-online.target
 [Container]
 Image=localhost/${IMAGE_NAME}:${IMAGE_TAG}
 ContainerName=${CONTAINER_NAME}
-PublishPort=${HOST_PORT}:${CONTAINER_PORT}
+Network=host
 EnvironmentFile=${REAL_ENV_FILE}
-Environment=PORT=${CONTAINER_PORT}
+Environment=PORT=${HOST_PORT}
 Volume=${DB_VOLUME}:/app/storage
 
 [Service]
@@ -120,21 +129,13 @@ ExecStartPre=/usr/bin/podman image exists localhost/${IMAGE_NAME}:${IMAGE_TAG}
 WantedBy=multi-user.target
 EOF
 
-# --- Reload systemd and generate persistent service unit ---
+# --- Reload systemd and start generated Quadlet service ---
 
 echo "Reloading systemd (Quadlet will generate the service unit)..."
 sudo systemctl daemon-reload
 
-# Quadlet generates units in /run/systemd/generator/ which can't be enabled.
-# Copy the generated unit to /etc/systemd/system/ so it persists and can be enabled.
-GENERATED_UNIT="/run/systemd/generator/${SERVICE}.service"
-if [ -f "$GENERATED_UNIT" ]; then
-	sudo cp "$GENERATED_UNIT" "/etc/systemd/system/${SERVICE}.service"
-	sudo systemctl daemon-reload
-fi
-
 echo "Starting ${SERVICE} service..."
-sudo systemctl enable --now "$SERVICE"
+sudo systemctl restart "$SERVICE.service"
 
 # --- Health check ---
 
@@ -158,7 +159,7 @@ else
 	if podman image exists "localhost/${IMAGE_NAME}:previous" 2>/dev/null; then
 		sudo sed -i "s|Image=.*|Image=localhost/${IMAGE_NAME}:previous|" "$QUADLET_FILE"
 		sudo systemctl daemon-reload
-		sudo systemctl enable --now "$SERVICE"
+		sudo systemctl restart "$SERVICE.service"
 		echo "Rollback complete. Check logs: journalctl -u ${SERVICE} -f"
 	fi
 	exit 1
